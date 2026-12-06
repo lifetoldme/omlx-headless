@@ -1,6 +1,6 @@
 # Headless Mac Studio LLM Server (oMLX)
 
-A single-purpose, SSH-managed Apple Silicon Mac Studio running [oMLX](https://github.com/jundot/omlx) to serve one local LLM over the LAN to Home Assistant, Open WebUI (on unRAID), and Hermes Agent (on another host).
+A single-purpose, SSH-managed Apple Silicon Mac Studio running [oMLX](https://github.com/jundot/omlx) to serve one local LLM over the LAN to Home Assistant and Hermes Agent (on other hosts). Open WebUI was retired from the homelab on 2026-11-09.
 
 **This Mac is headless.** No display, no Docker, no Colima, no Open WebUI, no SearXNG, no GUI apps. It is managed exclusively over SSH. The only service it runs is oMLX.
 
@@ -13,16 +13,15 @@ macOS (headless, SSH-only — no Docker, no Colima)
 └── oMLX (brew service, auto-restart on crash, starts at boot)
     ├── Port 8000, bound to 0.0.0.0
     ├── Model dir: /opt/models
-    ├── Primary: qwen3.8-27b-uncensored-oq4e-fp16-mtp (VLM, oQ4e 4-bit, ~17GB, uncensored, Lightning MTP)
-    ├── Rollback (on disk, swappable): qwen3.8-27b-4bit (censored base)
+    ├── Primary: qwen4-35b-a3b-uncensored-oq4e-mtp (VLM MoE, 35B/3.8B active + 20.5B PLE, oQ4e 4-bit, 34.4GB on disk, uncensored, Lightning MTP; PLE on SSD)
+    ├── Rollbacks (on disk, hidden, swappable): qwen3.8-27b-uncensored-oq4e-fp16-mtp (uncensored), qwen3.8-27b-4bit (censored base)
     ├── Profiles (zero extra RAM):
-    │   ├── qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-tool      (thinking OFF — Hermes tool-call; 0.7/0.80/20)
-    │   └── qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-thinking  (thinking ON  — HA / Open WebUI chat; 1.0/0.95/20, effort=medium)
+    │   ├── qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool      (thinking OFF — Hermes tool-call; 0.7/0.80/20)
+    │   └── qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking  (thinking ON  — HA chat; 1.0/0.95/20, effort=high)
     └── Admin UI: :8000/admin  (SSH-tunneled from another machine)
 
 Clients (all on OTHER LAN hosts — nothing else runs on the Mac Studio):
 ├── Home Assistant          → http://<MAC_STUDIO_IP>:8000/v1
-├── Open WebUI (on unRAID)  → http://<MAC_STUDIO_IP>:8000/v1
 └── Hermes Agent            → http://<MAC_STUDIO_IP>:8000/v1
 ```
 
@@ -90,7 +89,7 @@ ssh -L 8000:localhost:8000 <user>@<MAC_STUDIO_IP>
 ```
 
 In the admin panel:
-1. **Pin** the primary model (`qwen3.8-27b-uncensored-oq4e-fp16-mtp`) so it stays loaded.
+1. **Pin** the primary model (`qwen4-35b-a3b-uncensored-oq4e-mtp`) so it stays loaded.
 2. **Create two profiles** for the pinned model:
    - `qwen3.8-27b:tool` — chat template kwargs `{"enable_thinking": false}` (for Hermes tool-call)
    - `qwen3.8-27b:thinking` — default kwargs (thinking ON, for general chat)
@@ -169,25 +168,30 @@ Settings are persisted to `~/.omlx/settings.json` and can be edited via the admi
 
 | Property | Value |
 |---|---|
-| HuggingFace repo | `pyros-vault/Qwen3.8-27B-Uncensored-oQ4e-fp16-mtp` |
-| Local path | `/opt/models/qwen3.8-27b-uncensored-oq4e-fp16-mtp` |
-| Quant | oQ4e 4-bit (~17GB weights) + FP16 MTP head, full VLM (vision tower included) |
-| Base | orcarouter/Qwen3.8-27B-Uncensored (Qwen3.5-architecture hybrid: Gated DeltaNet + attention) |
-| Tool-call | Qwen3.5-series XML `<function=...>` format — verified working (Hermes `<hermes>` XML confirmed) |
-| Thinking | ON by default; `enable_thinking` + `reasoning_effort` (xhigh/medium/low) supported |
-| Lightning MTP | `mtp_enabled: true` (native, uses the checkpoint's embedded MTP head). `vlm_mtp_enabled` needs an external `vlm_mtp_draft_model` and is mutually exclusive with native MTP and TurboQuant KV |
-| oMLX requirement | >= 0.6.4; box runs **0.7.0** since 2026-10-09 (0.7.0 needs the [API key settings](#api-key-and-remote-access) before it will bind `0.0.0.0`) |
+| HuggingFace repo | `dsif2012/Qwen4-35B-A3B-Uncensored-oQ4e-mtp` |
+| Local path | `/opt/models/qwen4-35b-a3b-uncensored-oq4e-mtp` |
+| Quant | oQ4e mixed 4-bit, 34.44GB on disk (35B MoE + 2B MTP + vision tower; 20.5B PLE table) |
+| Base | `OpenUncensored/Qwen4-35B-A3B-Uncensored` (refusal ablation of Apache-2.0 `Qwen/Qwen4-35B-A3B`) |
+| Architecture | 256-expert MoE, 3.8B active; Gated DeltaNet + Qwen Sparse Attention; 1M native context |
+| Tool-call | OpenAI-style tool calls — verified `finish_reason=tool_calls` with clean JSON |
+| Thinking | ON by default; `reasoning_effort` levels `xhigh` / `high` / `low` / `off` (`medium` is Qwen3.8-only) |
+| Vision | Base64 data-URI images verified ("red and blue" on a generated PNG); video input supported upstream |
+| Lightning MTP | `mtp_enabled: true` (native embedded MTP head; `vlm_mtp_enabled: false`) |
+| PLE offload | `qwen4_ple_ssd_offload: true` — **required** on 32GB. Resident PLE is 37GB vs the 30GB ceiling; oMLX mmaps 23.5GB instead and decode runs ~2.5× slower than a resident load |
+| oMLX requirement | >= 0.8.5; box runs **0.8.5** since 2026-12-06. The Qwen4 tokenizer needs `xgrammar` + `tiktoken` in the brew venv (`update.sh` installs them) |
+
+Measured on this box (oMLX admin bench, `code_python`, gen 128, cold prefix): 8K PP/TG 328.7/31.6; 32K 307.5/35.0; 64K 218.9/37.1. The old Qwen3.8 primary measured 114.1/16.6 at 8K and 103.3/33.7 at 32K, and could not reach 64K.
 
 ### Fallback / rollback models
 
 | Property | Value |
 |---|---|
-| Rollback repo | `mlx-community/Qwen3.8-27B-4bit` |
-| Rollback path | `/opt/models/qwen3.8-27b-4bit` (censored base, VLM) |
+| First rollback | `pyros-vault/Qwen3.8-27B-Uncensored-oQ4e-fp16-mtp` at `/opt/models/qwen3.8-27b-uncensored-oq4e-fp16-mtp` (VLM, ~17GB, uncensored) |
+| Second rollback | `mlx-community/Qwen3.8-27B-4bit` at `/opt/models/qwen3.8-27b-4bit` (VLM, ~16.9GB, censored base) |
 
-The censored 4-bit stays on disk as the safety net. If the uncensored primary underperforms on Hermes tool-call loops or breaks client expectations, unpin it and pin `qwen3.8-27b-4bit` via the oMLX admin panel (or `is_pinned` in `~/.omlx/model_settings.json`). No re-download needed.
+Both stay on disk as the safety net. If Qwen4 underperforms on Hermes tool-call loops or breaks client expectations, unhide and pin the uncensored Qwen3.8 first; if that regresses too, use the censored 4-bit. No re-download needed.
 
-> **The rollback is hidden from clients** (`is_hidden: true`, 2026-09-11): it does not appear on `/v1/models`, because while the primary is pinned a client that selects it gets HTTP 507 (the pinned model cannot be evicted to free 15.7GB). To swap, unhide it first (`PUT /admin/api/models/qwen3.8-27b-4bit/settings` `{"is_hidden": false}` or the admin toggle), then unpin/pin. Re-hide when swapping back.
+> **Both rollbacks are hidden from clients** (`is_hidden: true`): they do not appear on `/v1/models`, because while the primary is pinned a client that selects one gets HTTP 507 (the pinned model cannot be evicted). To swap, unhide it first (`PUT /admin/api/models/<id>/settings` `{"is_hidden": false}`), then unpin/pin. Re-hide when swapping back. The model IDs are not interchangeable: update the Hermes provider/fallback and the HA subentries on every swap.
 
 ### Swapping models
 
@@ -211,9 +215,8 @@ All clients point at the same endpoint. The `model` field in requests selects wh
 
 | App | Endpoint | Model field | Profile |
 |---|---|---|---|
-| **Home Assistant** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-thinking` | Thinking ON for richer HA responses |
-| **Open WebUI (unRAID)** | `http://<MAC_STUDIO_IP>:8000/v1` | pick from model picker | Both profiles available |
-| **Hermes Agent** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-tool` | Thinking OFF for clean tool calls |
+| **Home Assistant** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking` | Thinking ON for richer HA responses; voice pins `reasoning_effort=low` |
+| **Hermes Agent** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` | Thinking OFF for clean tool calls |
 
 Find the Mac Studio's LAN IP:
 
@@ -263,7 +266,7 @@ hermes model
 # → Select "Custom endpoint (self-hosted / VLLM / etc.)"
 # → API base URL:  http://<MAC_STUDIO_IP>:8000/v1
 # → API key:       (leave blank — inference is keyless via allow_unauthenticated_inference)
-# → Model name:    qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-tool
+# → Model name:    qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool
 ```
 
 Or set it directly:
@@ -271,20 +274,20 @@ Or set it directly:
 ```bash
 hermes config set model.provider custom
 hermes config set model.base_url http://<MAC_STUDIO_IP>:8000/v1
-hermes config set model.default qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-tool
+hermes config set model.default qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool
 ```
 
 > **Use the model alias/profile name, not the local path.** oMLX advertises model IDs (aliases or directory names) on `/v1/models`, not on-disk paths like the old `mlx_lm.server` did. Check `curl http://localhost:8000/v1/models` for the exact IDs to use.
 
-> **Fallback provider:** `fallback_providers` must point at the same tool profile (`qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-tool`). A fallback to the rollback model can never load while the primary is pinned — the client gets HTTP 507 and the turn fails.
+> **Fallback provider:** `fallback_providers` must point at the same tool profile (`qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool`). A fallback to a rollback model can never load while the primary is pinned — the client gets HTTP 507 and the turn fails.
 
 ### Context length requirement
 
-Hermes **rejects** endpoints with under 64,000 tokens of context at startup. oMLX uses the model's native context window by default (Qwen3.6-27B supports 128k), so this is satisfied out of the box.
+Hermes **rejects** endpoints with under 64,000 tokens of context at startup. Qwen4 supports 1M natively; the box advertises `max_context_window: 65536` because that is the largest prompt verified inside the 30GB memory guard (64K completes; a 128K prefill was not tested).
 
 ### Why thinking is disabled for Hermes
 
-The `qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-tool` profile passes `{"enable_thinking": false}`. Reasoning models emit a `<think>…</think>` block *before* the answer; in an agent loop that block can consume the entire token budget before a tool call is emitted, and the resulting tool-call JSON is often malformed. Disabling thinking keeps tool calls clean and reliable.
+The `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` profile passes `{"enable_thinking": false}`. Reasoning models emit a reasoning block *before* the answer; in an agent loop that block can consume the entire token budget before a tool call is emitted, and the resulting tool-call JSON is often malformed. Disabling thinking keeps tool calls clean and reliable (verified: `finish_reason=tool_calls`, clean JSON).
 
 ### Verify the integration
 
@@ -303,22 +306,17 @@ hermes
 #    end-to-end without a truncated/malformed response.
 ```
 
-> **If Qwen3.8 tool-call is unreliable:** swap to the censored rollback via the admin panel (pin `/opt/models/qwen3.8-27b-4bit`, unpin the uncensored primary), then update Hermes: `hermes config set model.default qwen3.8-27b-4bit:qwen3-8-27b-tool`. No re-architecting needed.
+> **If Qwen4 tool-call is unreliable:** unhide and pin the uncensored Qwen3.8 rollback via the admin panel, then update Hermes: `hermes config set model.default qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-tool`. If that also regresses, use the censored `qwen3.8-27b-4bit:qwen3-8-27b-tool`. No re-architecting needed.
 
 ---
 
-## Open WebUI on unRAID
+## Open WebUI (retired)
 
-Open WebUI runs on your unRAID server (not on the Mac Studio). Point it at the Mac Studio's oMLX endpoint:
+Open WebUI was retired from the homelab on 2026-11-09 (Vikunja #240): container
+stopped and archived, data kept for a short window. It is no longer a client of
+this Mac. The live clients are Home Assistant and Hermes Agent.
 
-1. In Open WebUI: **Admin → Connections**
-2. Add a new OpenAI-compatible connection:
-   - **Base URL:** `http://<MAC_STUDIO_IP>:8000/v1`
-   - **API Key:** (leave blank — local server needs none)
-3. Save. Open WebUI will discover all models/profiles from oMLX's `/v1/models`.
-4. The model picker will show both `qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-tool` and `qwen3.8-27b-uncensored-oq4e-fp16-mtp:qwen3-8-27b-thinking`.
-
-> **SearXNG** also runs on unRAID. It is out of scope for this repo — configure it on the unRAID side.
+> **SearXNG** still runs on unRAID. It is out of scope for this repo.
 
 ---
 
@@ -460,14 +458,19 @@ Then restart: `brew services restart omlx`.
 
 ### RAM pressure / swap on 32GB
 
-The 27B model at 4-bit (~16.9GB weights) plus KV cache plus macOS overhead sits near the 32GB ceiling under concurrent HA + Hermes load. Mitigations:
+The Qwen4 primary holds **22.4GB resident** (35B MoE at oQ4e with the 20.5B PLE table mmap'd from SSD) plus a small KV cache and macOS overhead. That is close to the 32GB ceiling by design: the 64K benchmark peaked at 30.0GB MLX and 31.76GB system used, with only soft-pressure cycles. Mitigations:
 
+- Keep `qwen4_ple_ssd_offload: true` — a resident PLE load does not fit and oMLX forces the SSD path anyway
 - Memory guard is already raised to `custom` / 30 GB (see [Metal wired-memory limit](#metal-wired-memory-limit-prefill-guard-rejections)); lower it only if the box destabilizes
-- SSD KV cache is enabled (`~/.omlx/cache`, auto-sized; about 31 GB live after the 2026-10-19 prune)
+- SSD KV cache is enabled (`~/.omlx/cache`, auto-sized; at its 152GB limit after the Qwen4 download)
 - Max concurrent requests: 4
-- Drop to a smaller model if sustained swap is observed
+- Drop to a rollback model if sustained swap is observed
 
-### Prefill guard behavior and practical context ceiling (2026-09-11)
+### Prefill guard behavior and Qwen3.8 context ceiling (historical, 2026-09-11)
+
+Superseded for the Qwen4 primary on 2026-12-06: Qwen4 completes a 65,536-token
+prompt at 218.9 PP tok/s with soft pressure only (see the 0.8.5 section below).
+The ~50K ceiling described here was specific to Qwen3.8's denser prefill.
 
 oMLX was upgraded `0.6.0rc1` → **`0.6.4`** and `scheduler.chunked_prefill` set to
 `true`. Effect on this 32GB box with the 27B primary:
@@ -518,6 +521,38 @@ keyless for LAN clients, only management needs the key.
 - Rollback assets: configs `~/.omlx/*.json.bak-upgrade-20261009-092235`; 0.6.4
   wheel `~/.omlx/rollback/omlx-0.6.4-cp311-cp311-macosx_15_0_universal2.whl`
   (sha256 `26213a39…`).
+
+### oMLX 0.8.5 + Qwen4 primary (2026-12-06)
+
+`scripts/update.sh --omlx` upgraded 0.7.0 → 0.8.5. On the first admin-API save,
+oMLX migrated `model_settings.json` v1 → v3 and `model_profiles.json` v1 → v2.
+
+**Dependency gotcha:** Qwen4's remote tokenizer requires `xgrammar` and
+`tiktoken` in the brew venv. A bare `brew upgrade omlx` replaces that venv and
+the model fails on load with `ImportError: ... requires xgrammar`. `update.sh`
+now installs both after the upgrade; xgrammar pulls torch, and oMLX's torch stub
+no-ops when real torch exists.
+
+**Primary:** `dsif2012/Qwen4-35B-A3B-Uncensored-oQ4e-mtp` (Apache-2.0
+abliteration of Qwen4-35B-A3B; VLM + native MTP; 34.44GB). Settings:
+64K context, `qwen4_ple_ssd_offload: true`, `trust_remote_code: true`,
+`mtp_enabled: true`, `vlm_mtp_enabled: false`, `activation_fp16_enabled: true`.
+oMLX forces PLE to SSD (resident 36.98GB > 30GB ceiling; mmap 23.54GB) and logs
+that decode is ~2.5× slower than resident.
+
+**Measured** (admin bench, batch 1, cold prefix, gen 128): 8K PP/TG 328.7/31.6;
+32K 307.5/35.0; 64K 218.9/37.1. Qwen3.8 baseline was 114.1/16.6 at 8K and
+103.3/33.7 at 32K and could not complete 64K. The bench upload to omlx.ai was
+Cloudflare-blocked (403); results are local.
+
+**Profiles:** `:qwen3-8-27b-tool` (thinking off) and `:qwen3-8-27b-thinking`
+(thinking on, `reasoning_effort=high`). Qwen4 accepts xhigh/high/low/off, not
+`medium`. Clients: Hermes provider/fallback/models map and both HA
+`local_openai` subentries now use the Qwen4 IDs; HA voice keeps `low`.
+
+**Rollback assets:** configs `~/.omlx/*.bak-qwen4-20261206-105250`; Hermes
+`config.yaml.bak-qwen4-*`; HA `core.config_entries.bak-qwen4-20261206-165229`.
+Both Qwen3.8 models remain on disk but hidden.
 
 ### Embedding memory cap (2026-09-17)
 

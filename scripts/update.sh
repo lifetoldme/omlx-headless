@@ -75,6 +75,15 @@ if [ "$UPDATE_OMLX" = true ]; then
     log_error "brew upgrade omlx failed — check \$(brew --prefix)/var/log/omlx.log"
   fi
 
+  # A brew upgrade replaces the Cellar venv. The Qwen4 remote tokenizer needs
+  # xgrammar + tiktoken, so reinstall them or Qwen4 fails to load.
+  OMLX_VENV="$(brew --prefix omlx)/libexec"
+  if [ -x "$OMLX_VENV/bin/pip" ]; then
+    log_info "Installing Qwen4 tokenizer dependencies into the oMLX venv..."
+    "$OMLX_VENV/bin/pip" install --no-input --quiet xgrammar tiktoken \
+      || log_warn "xgrammar/tiktoken install failed — Qwen4 models will not load until fixed"
+  fi
+
   log_info "Restarting oMLX brew service..."
   brew services restart omlx
   log_success "oMLX service restarted"

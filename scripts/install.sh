@@ -70,6 +70,15 @@ else
   log_success "oMLX installed"
 fi
 
+# Qwen4 tokenizer deps — the brew bottle does not ship xgrammar/tiktoken.
+# The remote Qwen4 tokenizer imports xgrammar; without it the model fails to load.
+OMLX_VENV="$(brew --prefix omlx)/libexec"
+if [ -x "$OMLX_VENV/bin/pip" ]; then
+  log_info "Installing Qwen4 tokenizer dependencies into the oMLX venv..."
+  "$OMLX_VENV/bin/pip" install --no-input --quiet xgrammar tiktoken \
+    || log_warn "xgrammar/tiktoken install failed — Qwen4 models will not load until fixed"
+fi
+
 # Verify the omlx CLI is on PATH
 if ! command -v omlx >/dev/null 2>&1; then
   log_error "omlx CLI not found on PATH after install. Try: brew link omlx"
