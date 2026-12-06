@@ -16,8 +16,8 @@ macOS (headless, SSH-only — no Docker, no Colima)
     ├── Primary: qwen4-35b-a3b-uncensored-oq4e-mtp (VLM MoE, 35B/3.8B active + 20.5B PLE, oQ4e 4-bit, 34.4GB on disk, uncensored, Lightning MTP; PLE on SSD)
     ├── Rollbacks (on disk, hidden, swappable): qwen3.8-27b-uncensored-oq4e-fp16-mtp (uncensored), qwen3.8-27b-4bit (censored base)
     ├── Profiles (zero extra RAM):
-    │   ├── qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool      (thinking OFF — Hermes tool-call; 0.7/0.80/20)
-    │   └── qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking  (thinking ON  — HA chat; 1.0/0.95/20, effort=high)
+    │   ├── qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool      (thinking OFF — Hermes tool-call + HA voice; 0.7/0.80/20)
+    │   └── qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking  (thinking ON  — HA AI Task; 1.0/0.95/20, effort=high)
     └── Admin UI: :8000/admin  (SSH-tunneled from another machine)
 
 Clients (all on OTHER LAN hosts — nothing else runs on the Mac Studio):
@@ -215,7 +215,8 @@ All clients point at the same endpoint. The `model` field in requests selects wh
 
 | App | Endpoint | Model field | Profile |
 |---|---|---|---|
-| **Home Assistant** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking` | Thinking ON for richer HA responses; voice pins `reasoning_effort=low` |
+| **Home Assistant voice** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` | Thinking OFF for minimum voice latency |
+| **Home Assistant AI Task** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking` | Thinking ON for richer generated data |
 | **Hermes Agent** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` | Thinking OFF for clean tool calls |
 
 Find the Mac Studio's LAN IP:
@@ -285,9 +286,9 @@ hermes config set model.default qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-to
 
 Hermes **rejects** endpoints with under 64,000 tokens of context at startup. Qwen4 supports 1M natively; the box advertises `max_context_window: 65536` because that is the largest prompt verified inside the 30GB memory guard (64K completes; a 128K prefill was not tested).
 
-### Why thinking is disabled for Hermes
+### Why thinking is disabled for Hermes and HA voice
 
-The `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` profile passes `{"enable_thinking": false}`. Reasoning models emit a reasoning block *before* the answer; in an agent loop that block can consume the entire token budget before a tool call is emitted, and the resulting tool-call JSON is often malformed. Disabling thinking keeps tool calls clean and reliable (verified: `finish_reason=tool_calls`, clean JSON).
+The `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` profile passes `{"enable_thinking": false}`. Reasoning models emit a reasoning block *before* the answer; in an agent loop that block can consume the entire token budget before a tool call is emitted, and the resulting tool-call JSON is often malformed. In voice, the same failure is worse: an 80-token reply at `reasoning_effort=low` was consumed entirely by reasoning with no spoken answer (measured 2026-12-06). Disabling thinking keeps tool calls clean and voice replies prompt (verified: `finish_reason=tool_calls`, clean JSON; voice turn ~0.9–1.4s LLM-side). The AI Task subentry keeps the thinking profile because latency does not matter there.
 
 ### Verify the integration
 

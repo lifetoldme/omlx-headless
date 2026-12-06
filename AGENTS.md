@@ -184,12 +184,12 @@ Edit while the service is stopped (`brew services stop omlx`), then start. Profi
 
 | Profile name | Thinking | Sampling (defaults only) | Use case |
 |---|---|---|---|
-| `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` (profile `p-qwen4u-tool-m7v9`) | OFF | temp 0.7 / top_p 0.80 / top_k 20 | Hermes Agent tool-call (clean tool calls, no reasoning block) |
-| `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking` (profile `p-qwen4u-think-m7v9`) | ON, `reasoning_effort=high` | temp 1.0 / top_p 0.95 / top_k 20 | Home Assistant general chat |
+| `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` (profile `p-qwen4u-tool-m7v9`) | OFF | temp 0.7 / top_p 0.80 / top_k 20 | Hermes Agent tool-call + HA voice (no reasoning block) |
+| `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking` (profile `p-qwen4u-think-m7v9`) | ON, `reasoning_effort=high` | temp 1.0 / top_p 0.95 / top_k 20 | Home Assistant AI Task (richer generated data) |
 
 Samplers follow Qwen's published presets (thinking 1.0/0.95/20; non-thinking 0.7/0.80/20) as *defaults*: `force_sampling` stays false so client values win where they set them (HA sends temperature 0.6; Hermes auxiliary tasks send 0.1/0). The non-thinking `presence_penalty: 1.5` preset is deliberately omitted — Qwen warns it can degrade structured tool calls.
 
-The thinking profile carries `chat_template_kwargs: {"reasoning_effort": "high"}` (no `forced_ct_kwargs`), so any client that omits the field gets `high`; per-request `reasoning_effort` still overrides. **Qwen4 supports `xhigh` / `high` / `low` / `off`, not `medium`** — the old Qwen3.8 `medium` value must not be reused. Home Assistant's voice conversation subentry pins `reasoning_effort=low` via its own `chat_template_opts`.
+The thinking profile carries `chat_template_kwargs: {"reasoning_effort": "high"}` (no `forced_ct_kwargs`), so any client that omits the field gets `high`; per-request `reasoning_effort` still overrides. **Qwen4 supports `xhigh` / `high` / `low` / `off`, not `medium`** — the old Qwen3.8 `medium` value must not be reused. Home Assistant's voice subentry uses the **thinking-off tool profile** (live feedback 2026-12-06: at `low` effort an 80-token voice reply was consumed entirely by reasoning with no answer); the AI Task subentry stays on the thinking profile.
 
 Profile `api_name`s deliberately match the old model (`qwen3-8-27b-tool` / `qwen3-8-27b-thinking`) so client-side profile names stay familiar; the exposed ID still changes because it is `<model-id>:<api_name>`.
 
