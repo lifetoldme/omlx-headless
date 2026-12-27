@@ -463,8 +463,13 @@ stack `.env` via Dockhand raw env API (`DERIVER_MODEL_CONFIG__MODEL`,
 recreated, API healthy); Frigate `genai.omlx.model` in
 `/mnt/user/appdata/frigate/config.yml` (backup
 `config.yml.bak-oq35e-20261227-134737`), config validated, container
-restarted healthy, `/api/genai/models` lists the oQ3.5e IDs. Old primary
-`qwen4-35b-a3b-uncensored-oq4e-mtp` is unpinned + hidden and stays on disk.
+restarted healthy, `/api/genai/models` lists the oQ3.5e IDs; Jenina's Hermes
+(10.27.27.34, `/home/jenina/.hermes/`) provider/fallback + its 71 `state.db`
+`local_policy` snapshots were still on hidden Qwen3.8 IDs, updated to the
+oQ3.5e tool profile (backup `config.yaml.bak-oq35e-20261227-135947` /
+`state.db.bak-oq35e-20261227-135953`), gateway + dashboard restarted. Old
+primary `qwen4-35b-a3b-uncensored-oq4e-mtp` is unpinned + hidden and stays on
+disk.
 
 **Frigate GenAI client (507 bursts).** Sparse old-ID 507s after the swap
 (11:55–13:45) came from Frigate's doorbell GenAI review calls: its
@@ -475,14 +480,16 @@ as well as Hermes/HA/Honcho. Frigate's GenAI call summary (2026-12-14) is in
 `knowledge/homelab/frigate.md`.
 
 **Hermes state.db per-chat config snapshots.** The gateway stores a snapshot
-of the whole config per chat in `/home/hermes/.hermes/state.db` → `state_meta`
-rows keyed `gateway.local_policy.v1:*`, field `policy.config_json` (JSON
-string, 5 occurrences of the model ID). Found on 12-27 while chasing old-ID
-507s: 69 snapshot rows still held the oQ4e ID after the config edit. Updated
-them in place (backup `state.db.bak-oq35e-20261227-120924`) and restarted
-`hermes-gateway` + `hermes-dashboard`. The 507 bursts themselves were Frigate's
-stale genai model (below). On every swap: update these rows too; older chats
-can otherwise send the old ID.
+of the whole config per chat in `state.db` → `state_meta` rows keyed
+`gateway.local_policy.v1:*`, field `policy.config_json` (JSON string, 5
+occurrences of the model ID). Both Hermes boxes do this:
+`/home/hermes/.hermes/state.db` on 10.27.27.7 (69 snapshots held the oQ4e ID;
+fixed 12-27, backup `state.db.bak-oq35e-20261227-120924`) and
+`/home/jenina/.hermes/state.db` on 10.27.27.34 (71 snapshots held the Qwen3.8
+IDs; fixed 12-27, backup `state.db.bak-oq35e-20261227-135953`). The 507 bursts
+themselves were Frigate's stale genai model (below). On every swap: update
+these rows on both boxes and restart `hermes-gateway` + `hermes-dashboard`;
+older chats can otherwise send old IDs.
 
 **Rollback assets (2026-12-26):**
 
@@ -491,6 +498,8 @@ can otherwise send the old ID.
 - HA: `/config/.storage/core.config_entries.bak-oq35e-20261226-200254`
 - Honcho `.env` sha256 `60c286c8…` → `455bb86e…`
 - Frigate: `/mnt/user/appdata/frigate/config.yml.bak-oq35e-20261227-134737`
+- Jenina Hermes: `/home/jenina/.hermes/config.yaml.bak-oq35e-20261227-135947`,
+  `/home/jenina/.hermes/state.db.bak-oq35e-20261227-135953`
 - Custom kernels: `~/.omlx/kernels/` (wheel + pre-kernel venv backup +
   `SHA256SUMS`); Metal toolchain at
   `/Library/Developer/Toolchains/Metal.xctoolchain` (asset build 27B47)

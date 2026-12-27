@@ -192,7 +192,7 @@ Measured on this box (oMLX 0.8.9, MTP on, PLE on SSD, default KV). Without custo
 
 All three stay on disk as the safety net. If the oQ3.5e primary underperforms on Hermes tool-call loops or breaks client expectations, unhide and pin the uncensored Qwen4 oQ4e first; if that regresses too, use the uncensored Qwen3.8, then the censored 4-bit. No re-download needed.
 
-> **All rollbacks are hidden from clients** (`is_hidden: true`): they do not appear on `/v1/models`, because while the primary is pinned a client that selects one gets HTTP 507 (the pinned model cannot be evicted). To swap, unhide it first (`PUT /admin/api/models/<id>/settings` `{"is_hidden": false}`), then unpin/pin. Re-hide when swapping back. The model IDs are not interchangeable: update the Hermes provider/fallback and its `state.db` per-chat config snapshots (`state_meta` rows `gateway.local_policy.v1:*`), the HA subentries, and the Honcho `.env` (`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL`) on every swap; restart Hermes `gateway` + `dashboard`.
+> **All rollbacks are hidden from clients** (`is_hidden: true`): they do not appear on `/v1/models`, because while the primary is pinned a client that selects one gets HTTP 507 (the pinned model cannot be evicted). To swap, unhide it first (`PUT /admin/api/models/<id>/settings` `{"is_hidden": false}`), then unpin/pin. Re-hide when swapping back. The model IDs are not interchangeable: update both Hermes boxes' provider/fallback configs and their `state.db` per-chat config snapshots (`state_meta` rows `gateway.local_policy.v1:*`), the HA subentries, the Honcho `.env` (`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL`), and Frigate's `genai.omlx.model` on every swap; restart each Hermes `gateway` + `dashboard` and Frigate.
 
 ### Swapping models
 
@@ -219,6 +219,7 @@ All clients point at the same endpoint. The `model` field in requests selects wh
 | **Home Assistant voice** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` | Thinking OFF for minimum voice latency |
 | **Home Assistant AI Task** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-thinking` | Thinking ON for richer generated data |
 | **Hermes Agent** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` | Thinking OFF for clean tool calls |
+| **Jenina's Hermes (10.27.27.34)** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` | Main model is DeepSeek; local-llm provider + fallback use the tool profile |
 | **Honcho (Unraid)** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` | Deriver + summary model env in the Dockhand stack `.env` |
 | **Frigate (Unraid)** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` | Doorbell review GenAI descriptions (`genai.omlx.model` in `config.yml`) |
 
@@ -649,8 +650,13 @@ restarted); Honcho stack `.env` via the Dockhand raw env API
 health `{"status":"ok"}`); Frigate `genai.omlx.model` in
 `/mnt/user/appdata/frigate/config.yml` (backup
 `config.yml.bak-oq35e-20261227-134737`), `--validate-config` passed, container
-restarted healthy and `/api/genai/models` lists the oQ3.5e IDs. Old primary
-`qwen4-35b-a3b-uncensored-oq4e-mtp` is hidden and unpinned, still on disk.
+restarted healthy and `/api/genai/models` lists the oQ3.5e IDs; Jenina's
+Hermes (10.27.27.34) provider/fallback + its 71 `state.db` policy snapshots
+were still on hidden Qwen3.8 IDs (dormant; main model is DeepSeek) — updated
+to the oQ3.5e tool profile, backup `config.yaml.bak-oq35e-20261227-135947` /
+`state.db.bak-oq35e-20261227-135953`, gateway + dashboard restarted. Old
+primary `qwen4-35b-a3b-uncensored-oq4e-mtp` is hidden and unpinned, still on
+disk.
 
 **Frigate 507 bursts (root cause, fixed 2026-12-27 13:47).** Sparse old-ID
 507 bursts after the swap (11:55–13:45) were Frigate's doorbell GenAI review
@@ -671,9 +677,11 @@ rows too; older chats can otherwise send the old ID.
 **Rollback assets:** configs `~/.omlx/*.bak-omlx089-20261226-190502`; Hermes
 `config.yaml.bak-oq35e-20261226-200238`; HA
 `core.config_entries.bak-oq35e-20261226-200254`; Honcho `.env` sha256
-`60c286c8…` → `455bb86e…`. Rollback order: unhide + pin Qwen4 oQ4e (uncensored
-first), then the uncensored Qwen3.8, then the censored 4-bit; flip Hermes, HA,
-and Honcho IDs.
+`60c286c8…` → `455bb86e…`; Jenina Hermes
+`config.yaml.bak-oq35e-20261227-135947` /
+`state.db.bak-oq35e-20261227-135953`. Rollback order: unhide + pin Qwen4 oQ4e
+(uncensored first), then the uncensored Qwen3.8, then the censored 4-bit; flip
+Hermes (both boxes), HA, and Honcho IDs.
 
 ### Embedding memory cap (2026-09-17)
 
