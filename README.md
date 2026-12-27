@@ -178,9 +178,9 @@ Settings are persisted to `~/.omlx/settings.json` and can be edited via the admi
 | Vision | Base64 data-URI images verified ("The image contains red and blue."); video input supported upstream |
 | Lightning MTP | `mtp_enabled: true` (native embedded MTP head; `vlm_mtp_enabled: false`); measured accept 68.7–87.6%, ~62–69 tok/s short-prompt decode |
 | PLE offload | `qwen4_ple_ssd_offload: true` — **required** on 32GB. Resident 33.3GB vs the 30GB ceiling; oMLX mmaps 19.9GB instead (18.5GB resident) and warns decode is ~2.5× slower than resident |
-| oMLX requirement | >= 0.8.5; box runs **0.8.9** since 2026-12-26. The Qwen4 tokenizer needs `xgrammar` + `tiktoken` in the brew venv (`update.sh`/`install.sh` install them). **No custom kernels yet** (no full Xcode): Qwen4 runs the generic paths |
+| oMLX requirement | >= 0.8.5; box runs **0.8.9** since 2026-12-26. The Qwen4 tokenizer needs `xgrammar` + `tiktoken` in the brew venv (`update.sh`/`install.sh` install them). **Custom kernels built** 2026-12-27 (Apple's Metal.xctoolchain from the MobileAsset catalogue; no full Xcode) — see [Metal toolchain and custom kernels](#metal-toolchain-and-custom-kernels-2026-12-27) |
 
-Measured on this box (oMLX 0.8.9, no custom kernels, MTP on, PLE on SSD, default KV): 6,837-token prompt 381.4 PP tok/s; 31,945-token 311.8 PP; 61,732-token 298.2 PP (104s TTFT; soft pressure only, no evictions; swap peak ~0.9GB). Short-prompt decode 61.9–69.3 tok/s. The previous Qwen4 oQ4e primary (0.8.5 admin bench, gen 128) measured 328.7/31.6 at 8K, 307.5/35.0 at 32K, 218.9/37.1 at 64K; the old Qwen3.8 primary measured 114.1/16.6 at 8K and 103.3/33.7 at 32K, and could not reach 64K. The 24c/32GB community oQ3.5e rows (oMLX 0.8.6rc1, custom kernels) reached 652–678 PP / 80.7–81.9 TG at 8K and 611/44.5 at 64K — the target once custom kernels are built.
+Measured on this box (oMLX 0.8.9, MTP on, PLE on SSD, default KV). Without custom kernels: 6,837-token prompt 381.4 PP tok/s; 31,945-token 311.8 PP; 61,732-token 298.2 PP (104s TTFT). With custom kernels: 7,651-token prompt 594.7 PP; 35,745-token 620.4 PP (57.7s); 62,410-token 609.5 PP (102.4s TTFT); short-prompt decode 72 tok/s (MTP accept 97.3% on a count task). Soft-pressure cycles only at 32K/62K, no evictions, swap ~0.4–0.9GB. The previous Qwen4 oQ4e primary (0.8.5 admin bench, gen 128) measured 328.7/31.6 at 8K, 307.5/35.0 at 32K, 218.9/37.1 at 64K; the old Qwen3.8 primary measured 114.1/16.6 at 8K and 103.3/33.7 at 32K, and could not reach 64K. The 24c/32GB community oQ3.5e rows (oMLX 0.8.6rc1, custom kernels) reached 652–678 PP / 80.7–81.9 TG at 8K and 611/44.5 at 64K.
 
 ### Fallback / rollback models
 
@@ -220,6 +220,7 @@ All clients point at the same endpoint. The `model` field in requests selects wh
 | **Home Assistant AI Task** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-thinking` | Thinking ON for richer generated data |
 | **Hermes Agent** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` | Thinking OFF for clean tool calls |
 | **Honcho (Unraid)** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` | Deriver + summary model env in the Dockhand stack `.env` |
+| **Frigate (Unraid)** | `http://<MAC_STUDIO_IP>:8000/v1` | `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` | Doorbell review GenAI descriptions (`genai.omlx.model` in `config.yml`) |
 
 Find the Mac Studio's LAN IP:
 
@@ -331,6 +332,7 @@ See **[AGENTS.md](AGENTS.md)** for the complete SSH-ops playbook. Key points:
 - **Service lifecycle:** `brew services {start,stop,restart,info} omlx`
 - **Logs:** `~/.omlx/logs/server.log` + `$(brew --prefix)/var/log/omlx.log`
 - **No Docker, no Colima, no LaunchAgent plists.** oMLX is the only service.
+- **Passwordless sudo (since 2026-12-27):** `/etc/sudoers.d/local-llm` grants `local-llm ALL=(ALL) NOPASSWD: ALL` (added for the Metal toolchain install; broad, narrow or remove when no longer needed).
 
 ---
 
@@ -340,8 +342,9 @@ See **[AGENTS.md](AGENTS.md)** for the complete SSH-ops playbook. Key points:
 ./scripts/status.sh              # Health check
 ./scripts/cache-report.sh        # Prefix-cache effectiveness (30 days)
 ./scripts/update.sh              # Update everything (oMLX + re-download model)
-./scripts/update.sh --omlx       # Update oMLX via Homebrew only
+./scripts/update.sh --omlx       # Update oMLX via Homebrew (+ rebuild custom kernels)
 ./scripts/update.sh --models     # Re-download primary model only
+./scripts/setup-metal-toolchain.sh # Install Apple's Metal.xctoolchain (no full Xcode)
 ./scripts/uninstall.sh           # Tear down old stack (preserves models by default)
 ```
 
@@ -563,18 +566,20 @@ Both Qwen3.8 models remain on disk but hidden.
 
 `brew upgrade jundot/omlx/omlx` 0.8.5 → 0.8.9 (built from the tap source,
 ~7 min). Name the tap formula explicitly: a separate `omlx` cask (the macOS
-app) now shares the short name. Native custom kernels are a build option
-(`--with-custom-kernel`, needs full Xcode + the Metal toolchain), and a plain
-upgrade drops them — `update.sh` detects an existing kernel build and rebuilds
-with the flag, and otherwise warns. After the upgrade, `xgrammar` + `tiktoken`
-were reinstalled into the new venv. Configs stayed v3/v3; the `auth` block was
-untouched and the service bound `0.0.0.0:8000` on the first start.
+app) now shares the short name. A brew upgrade replaces the Cellar venv and
+drops the custom kernels; `update.sh` rebuilds them from the release sdist
+after the upgrade when they were present before it. After the upgrade,
+`xgrammar` + `tiktoken` were reinstalled into the new venv. Configs stayed
+v3/v3; the `auth` block was untouched and the service bound `0.0.0.0:8000` on
+the first start.
 
-**Custom kernels pending:** the Mac has only CommandLineTools (no Xcode.app;
-`xcrun metal` missing), so `native_kernel_status()` reports all kernels
-unavailable and Qwen4 runs the generic paths. To unlock the community
-throughput: install full Xcode + Metal toolchain, then
-`brew reinstall jundot/omlx/omlx --with-custom-kernel`.
+**Custom kernels installed 2026-12-27.** The Mac has only CommandLineTools
+(no Xcode.app), so Homebrew's `--with-custom-kernel` (full Xcode requirement)
+is not available. Instead Apple's Metal toolchain was fetched from the public
+MobileAsset catalogue and oMLX's kernels were built from the release sdist —
+see [Metal toolchain and custom kernels](#metal-toolchain-and-custom-kernels-2026-12-27).
+A `brew upgrade`/`reinstall` wipes them; `update.sh` rebuilds them from the
+sdist after the upgrade when they were present before it.
 
 **Primary:** `MLXBits/Qwen4-35B-A3B-Uncensored-oQ3.5e-mlx` (Apache-2.0
 abliteration of Qwen4-35B-A3B; VLM + native MTP; 31.74GB, 7 shards). The
@@ -585,15 +590,49 @@ experts drop to 3.5-bit (3.8 bpw). Settings: 64K context,
 **18.5GB resident** (down from 22.4GB on oQ4e) and mmaps 19.9GB of PLE from
 SSD (resident would be 33.3GB > 30GB ceiling).
 
-**Measured** (2026-12-26, oMLX 0.8.9, no custom kernels, MTP on, default KV):
-6,837-token prompt 381.4 PP tok/s; 31,945-token 311.8 PP; 61,732-token
-298.2 PP (104 s TTFT; soft-pressure cycles only, no evictions; swap peak
-~0.9GB). Short-prompt decode 61.9–69.3 tok/s, MTP accept 68.7–87.6% over
-900-token generations. Functional: tool call → `finish_reason=tool_calls` with
-clean JSON; reasoning off → 0 reasoning tokens, low → shorter traces than
-high/xhigh; base64 PNG → "The image contains red and blue." The 24c/32GB
-community oQ3.5e rows reached 652–678 PP / 80.7–81.9 TG at 8K and 611/44.5 at
-64K on kernel-enabled builds.
+**Measured** (2026-12-26 without kernels; 2026-12-27 with custom kernels):
+without kernels 6,837-token prompt 381.4 PP tok/s, 31,945-token 311.8 PP,
+61,732-token 298.2 PP (104 s TTFT), short-prompt decode 61.9–69.3 tok/s (MTP
+accept 68.7–87.6%); with kernels 7,651-token prompt 594.7 PP, 35,745-token
+620.4 PP (57.7 s), 62,410-token 609.5 PP (102.4 s TTFT), 149-token decode at
+72.0 tok/s (MTP accept 97.3% on a count task). Soft-pressure cycles only, no
+evictions, swap ~0.4–0.9GB. Functional either way: tool call →
+`finish_reason=tool_calls` with clean JSON; reasoning off → 0 reasoning
+tokens, low → shorter traces than high/xhigh; base64 PNG → "The image
+contains red and blue." The 24c/32GB community oQ3.5e rows reached 652–678 PP
+/ 80.7–81.9 TG at 8K and 611/44.5 at 64K on kernel-enabled builds.
+
+### Metal toolchain and custom kernels (2026-12-27)
+
+The box has CommandLineTools only (no Xcode.app; `xcrun metal` missing, and
+Homebrew's `depends_on xcode: :build` rejects `--with-custom-kernel`).
+Apple ships the Metal compiler as a public MobileAsset with no Apple ID:
+`com.apple.MobileAsset.MetalToolchain`, build `27B47` (metal 32023.922.4,
+800 MiB). `scripts/setup-metal-toolchain.sh` queries gdmf.apple.com, verifies
+the SHA-1, decrypts with `aea`, extracts the archive with
+`scripts/lib/extract_apple_archive.py`, mounts the DMG, installs
+`/Library/Developer/Toolchains/Metal.xctoolchain`, and symlinks
+`/Library/Developer/CommandLineTools/usr/bin/metal` at its launcher so
+`xcrun -sdk macosx metal` resolves. It needs sudo for the `/Library` step.
+
+The kernel build itself bypasses Homebrew: from the oMLX release sdist
+(`https://github.com/jundot/omlx/archive/refs/tags/v<version>.tar.gz`), with
+`cmake>=3.27` and `nanobind==3.1.0` installed into the oMLX venv and
+`OMLX_WITH_CUSTOM_KERNEL=1 CMAKE_ARGS="-DPython_EXECUTABLE=<venv>/bin/python"`,
+build a wheel with `pip wheel --no-deps --no-build-isolation` and install it
+with `pip install --no-deps --ignore-installed` (Homebrew's install has no
+RECORD, so `--ignore-installed` is required). The extensions link with
+`@loader_path/../../../mlx/lib`, which resolves to the venv's mlx; no rpath
+fixup is needed. `update.sh` automates this rebuild after an upgrade.
+
+Artifacts: wheel
+`~/.omlx/kernels/omlx-0.8.9-custom-kernel-cp311-cp311-macosx_26_0_arm64.whl`
+(sha256 `6fd3dcb1…`), pre-kernel venv package backup
+`~/.omlx/kernels/omlx-venv-0.8.9-nokernel-backup.tar.gz` (sha256
+`1caf6017…`), build log + `SHA256SUMS` + `metal-toolchain.txt` beside them.
+`native_kernel_status()` reports attention / lowbit / oqh / quant_matmul /
+sparse_index all available; the model reloaded on restart and all functional
+checks passed.
 
 **Profiles:** `p-qwen4u35e-tool` → `:qwen3-8-27b-tool` (thinking off,
 0.7/0.80/20) and `p-qwen4u35e-think` → `:qwen3-8-27b-thinking` (thinking on,
@@ -606,17 +645,27 @@ subentries (AI Agent/voice → tool, AI Task → thinking; titles updated; core
 restarted); Honcho stack `.env` via the Dockhand raw env API
 (`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL`), redeployed
 (run 1373; only `honcho-api-1` and `honcho-deriver-1` recreated, API healthy,
-health `{"status":"ok"}`). Old primary `qwen4-35b-a3b-uncensored-oq4e-mtp`
-is hidden and unpinned, still on disk.
+health `{"status":"ok"}`); Frigate `genai.omlx.model` in
+`/mnt/user/appdata/frigate/config.yml` (backup
+`config.yml.bak-oq35e-20261227-134737`), `--validate-config` passed, container
+restarted healthy and `/api/genai/models` lists the oQ3.5e IDs. Old primary
+`qwen4-35b-a3b-uncensored-oq4e-mtp` is hidden and unpinned, still on disk.
 
-**Hermes state.db gotcha (fixed 2026-12-27 12:09).** After the config edit and
-gateway restart, old-ID 507s came back in bursts from Hermes auxiliary calls.
-The gateway keeps a per-chat snapshot of the whole config in `state.db`
-(`state_meta` rows `gateway.local_policy.v1:*`, field `policy.config_json`;
-69 rows still held the oQ4e ID). Updated those snapshots in place (SQLite
+**Frigate 507 bursts (root cause, fixed 2026-12-27 13:47).** Sparse old-ID
+507 bursts after the swap (11:55–13:45) were Frigate's doorbell GenAI review
+calls: its `genai.omlx.model` still pointed at the oQ4e tool profile.
+`docker logs` showed nothing because Frigate only logs the failure at its own
+debug level; grep the host config for the old ID after any swap, not just
+Hermes/HA/Honcho.
+
+**Hermes state.db gotcha (fixed 2026-12-27 12:09).** The gateway keeps a
+per-chat snapshot of the whole config in `state.db` (`state_meta` rows
+`gateway.local_policy.v1:*`, field `policy.config_json`); 69 rows still held
+the oQ4e ID after the config edit. Updated those snapshots in place (SQLite
 backup `state.db.bak-oq35e-20261227-120924`) and restarted `hermes-gateway` +
-`hermes-dashboard`. On future swaps, update those rows too, or expect 507s
-from older chats.
+`hermes-dashboard`. Found while chasing the old-ID 507s; those bursts turned
+out to be Frigate's stale GenAI model (below). On future swaps, update these
+rows too; older chats can otherwise send the old ID.
 
 **Rollback assets:** configs `~/.omlx/*.bak-omlx089-20261226-190502`; Hermes
 `config.yaml.bak-oq35e-20261226-200238`; HA
@@ -712,5 +761,7 @@ omlx-headless/
     ├── uninstall.sh    # Idempotent teardown of old + new stack
     ├── status.sh       # Health check
     ├── cache-report.sh # Prefix-cache effectiveness from usage.sqlite3
-    └── update.sh       # Update oMLX and/or re-download models
+    ├── update.sh       # Update oMLX and/or re-download models (+ rebuild custom kernels)
+    ├── setup-metal-toolchain.sh # Fetch Apple's Metal.xctoolchain (MobileAsset, no Apple ID)
+    └── lib/extract_apple_archive.py # AA01/pbzx archive extractor for the toolchain DMG
 ```

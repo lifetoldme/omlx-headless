@@ -26,6 +26,47 @@ log_error()   { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
+# Build oMLX's native custom kernels from the release sdist into the venv.
+# Homebrew's --with-custom-kernel needs full Xcode.app, which this box does
+# not have (CommandLineTools + Apple's Metal.xctoolchain from
+# scripts/setup-metal-toolchain.sh). A brew upgrade/reinstall wipes these
+# kernels, so update.sh rebuilds them after the upgrade when they were
+# present before it.
+build_custom_kernels() {
+  local version="$1"
+  local venv
+  venv="$(brew --prefix omlx)/libexec"
+  local work
+  work="$(mktemp -d /tmp/omlx-kernels.XXXXXX)"
+  local url="https://github.com/jundot/omlx/archive/refs/tags/v${version}.tar.gz"
+  log_info "Building oMLX ${version} custom kernels from source..."
+  if ! "$venv/bin/pip" install --no-input --quiet "cmake>=3.27" "nanobind==3.1.0"; then
+    log_warn "cmake/nanobind install failed"; rm -rf "$work"; return 1
+  fi
+  if ! curl -fsSL "$url" -o "$work/src.tar.gz"; then
+    log_warn "could not download $url"; rm -rf "$work"; return 1
+  fi
+  mkdir -p "$work/src"
+  tar -xzf "$work/src.tar.gz" -C "$work/src" --strip-components=1
+  if ! ( cd "$work/src" && PATH="$venv/bin:$PATH" OMLX_WITH_CUSTOM_KERNEL=1 \
+      CMAKE_ARGS="-DPython_EXECUTABLE=$venv/bin/python" \
+      "$venv/bin/pip" wheel --no-deps --no-build-isolation --wheel-dir "$work/wheel" . ); then
+    log_warn "custom kernel wheel build failed"; rm -rf "$work"; return 1
+  fi
+  if ! "$venv/bin/pip" install --no-input --no-deps --ignore-installed "$work"/wheel/omlx-*.whl; then
+    log_warn "custom kernel wheel install failed"; rm -rf "$work"; return 1
+  fi
+  mkdir -p "$HOME/.omlx/kernels"
+  cp "$work"/wheel/omlx-*.whl "$HOME/.omlx/kernels/" 2>/dev/null || true
+  rm -rf "$work"
+  if "$venv/bin/python" -c 'from omlx.custom_kernels import native_kernel_status as s; st=s(); assert st and all(r.get("available") for r in st.values())' >/dev/null 2>&1; then
+    log_success "Custom kernels built and available"
+    return 0
+  fi
+  log_warn "Custom kernel build finished but kernels did not all load"
+  return 1
+}
+
 # Config
 MODEL_DIR="/opt/models"
 PRIMARY_MODEL_REPO="MLXBits/Qwen4-35B-A3B-Uncensored-oQ3.5e-mlx"
@@ -68,9 +109,8 @@ if [ "$UPDATE_OMLX" = true ]; then
   brew update
 
   # Name the tap formula: the separate `omlx` cask (the macOS app) now shares
-  # the short name. Native custom kernels are a build option, so a plain
-  # `brew upgrade` drops them; rebuild with --with-custom-kernel when the
-  # current install has them.
+  # the short name. The brew upgrade replaces the Cellar venv, dropping both
+  # the Qwen4 tokenizer deps and the custom kernels; re-add them below.
   OMLX_VENV="$(brew --prefix omlx)/libexec"
   HAVE_KERNELS=false
   if [ -x "$OMLX_VENV/bin/python" ]; then
@@ -79,22 +119,11 @@ if [ "$UPDATE_OMLX" = true ]; then
     fi
   fi
   log_info "Upgrading oMLX (jundot/omlx/omlx)..."
-  if [ "$HAVE_KERNELS" = true ]; then
-    log_info "Custom kernels present — rebuilding with --with-custom-kernel..."
-    if brew reinstall jundot/omlx/omlx --with-custom-kernel; then
-      log_success "oMLX rebuilt with custom kernels"
-      log_info "Installed version: $(brew info jundot/omlx/omlx | head -1)"
-    else
-      log_error "brew reinstall jundot/omlx/omlx --with-custom-kernel failed — check \$(brew --prefix)/var/log/omlx.log"
-    fi
+  if brew upgrade jundot/omlx/omlx; then
+    log_success "oMLX upgraded"
+    log_info "Installed version: $(brew info jundot/omlx/omlx | head -1)"
   else
-    log_warn "Custom kernels are not built — Qwen4 runs on slow generic paths. With full Xcode + Metal toolchain: brew reinstall jundot/omlx/omlx --with-custom-kernel"
-    if brew upgrade jundot/omlx/omlx; then
-      log_success "oMLX upgraded"
-      log_info "Installed version: $(brew info jundot/omlx/omlx | head -1)"
-    else
-      log_error "brew upgrade jundot/omlx/omlx failed — check \$(brew --prefix)/var/log/omlx.log"
-    fi
+    log_error "brew upgrade jundot/omlx/omlx failed — check \$(brew --prefix)/var/log/omlx.log"
   fi
 
   # A brew upgrade/reinstall replaces the Cellar venv. The Qwen4 tokenizer
@@ -103,6 +132,18 @@ if [ "$UPDATE_OMLX" = true ]; then
     log_info "Installing Qwen4 tokenizer dependencies into the oMLX venv..."
     "$OMLX_VENV/bin/pip" install --no-input --quiet xgrammar tiktoken \
       || log_warn "xgrammar/tiktoken install failed — Qwen4 models will not load until fixed"
+  fi
+
+  # Rebuild the custom kernels the upgrade wiped (only when they were present).
+  if [ "$HAVE_KERNELS" = true ]; then
+    if xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+      OMLX_VERSION="$(brew list --versions jundot/omlx/omlx | awk '{print $2}' | tail -1)"
+      build_custom_kernels "$OMLX_VERSION" || log_warn "continuing without custom kernels — run scripts/update.sh --omlx again after fixing the build"
+    else
+      log_warn "Custom kernels were present before the upgrade but xcrun metal is missing — run scripts/setup-metal-toolchain.sh, then scripts/update.sh --omlx again"
+    fi
+  else
+    log_warn "No custom kernels in this install (Qwen4 runs on slow generic paths). For kernels: scripts/setup-metal-toolchain.sh, then run update.sh --omlx twice or rebuild as described in README"
   fi
 
   log_info "Restarting oMLX brew service..."
