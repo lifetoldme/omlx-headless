@@ -192,7 +192,7 @@ Measured on this box (oMLX 0.8.9, no custom kernels, MTP on, PLE on SSD, default
 
 All three stay on disk as the safety net. If the oQ3.5e primary underperforms on Hermes tool-call loops or breaks client expectations, unhide and pin the uncensored Qwen4 oQ4e first; if that regresses too, use the uncensored Qwen3.8, then the censored 4-bit. No re-download needed.
 
-> **All rollbacks are hidden from clients** (`is_hidden: true`): they do not appear on `/v1/models`, because while the primary is pinned a client that selects one gets HTTP 507 (the pinned model cannot be evicted). To swap, unhide it first (`PUT /admin/api/models/<id>/settings` `{"is_hidden": false}`), then unpin/pin. Re-hide when swapping back. The model IDs are not interchangeable: update the Hermes provider/fallback, the HA subentries, and the Honcho `.env` (`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL`) on every swap.
+> **All rollbacks are hidden from clients** (`is_hidden: true`): they do not appear on `/v1/models`, because while the primary is pinned a client that selects one gets HTTP 507 (the pinned model cannot be evicted). To swap, unhide it first (`PUT /admin/api/models/<id>/settings` `{"is_hidden": false}`), then unpin/pin. Re-hide when swapping back. The model IDs are not interchangeable: update the Hermes provider/fallback and its `state.db` per-chat config snapshots (`state_meta` rows `gateway.local_policy.v1:*`), the HA subentries, and the Honcho `.env` (`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL`) on every swap; restart Hermes `gateway` + `dashboard`.
 
 ### Swapping models
 
@@ -601,13 +601,22 @@ community oQ3.5e rows reached 652–678 PP / 80.7–81.9 TG at 8K and 611/44.5 a
 `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` and `...-thinking`.
 
 **Clients updated:** Hermes `providers.local-llm.model`, the `models` map, and
-`fallback_providers[].model` → the new tool profile (gateway restarted); HA's
-two `local_openai` subentries (AI Agent/voice → tool, AI Task → thinking;
-titles updated; core restarted); Honcho stack `.env` via the Dockhand raw env
-API (`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL`), redeployed
+`fallback_providers[].model` → the new tool profile; HA's two `local_openai`
+subentries (AI Agent/voice → tool, AI Task → thinking; titles updated; core
+restarted); Honcho stack `.env` via the Dockhand raw env API
+(`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL`), redeployed
 (run 1373; only `honcho-api-1` and `honcho-deriver-1` recreated, API healthy,
 health `{"status":"ok"}`). Old primary `qwen4-35b-a3b-uncensored-oq4e-mtp`
 is hidden and unpinned, still on disk.
+
+**Hermes state.db gotcha (fixed 2026-12-27 12:09).** After the config edit and
+gateway restart, old-ID 507s came back in bursts from Hermes auxiliary calls.
+The gateway keeps a per-chat snapshot of the whole config in `state.db`
+(`state_meta` rows `gateway.local_policy.v1:*`, field `policy.config_json`;
+69 rows still held the oQ4e ID). Updated those snapshots in place (SQLite
+backup `state.db.bak-oq35e-20261227-120924`) and restarted `hermes-gateway` +
+`hermes-dashboard`. On future swaps, update those rows too, or expect 507s
+from older chats.
 
 **Rollback assets:** configs `~/.omlx/*.bak-omlx089-20261226-190502`; Hermes
 `config.yaml.bak-oq35e-20261226-200238`; HA
