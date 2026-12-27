@@ -10,7 +10,7 @@ This document codifies the operating contract for the Mac Studio: **it is headle
 - **SSH-only management.** All operations happen over `ssh <user>@<MAC_STUDIO_IP>`.
 - **One service: oMLX.** No Docker, no Colima, no Open WebUI, no SearXNG on this box. Those run on unRAID / other hosts.
 - **macOS 15+ (Sequoia).** Required by oMLX.
-- **32GB unified memory.** Budget tightly: one large model + KV cache + macOS overhead. The Qwen4 primary is a 35B-A3B MoE (3.8B active) with a 20.5B PLE table: 22.4GB resident with the PLE table on SSD (23.5GB mmap), 34.4GB on disk.
+- **32GB unified memory.** Budget tightly: one large model + KV cache + macOS overhead. The Qwen4 oQ3.5e primary is a 35B-A3B MoE (3.8B active) with a 20.5B PLE table: 18.5GB resident with the PLE table on SSD (19.9GB mmap), 31.7GB on disk.
 
 ---
 
@@ -23,8 +23,8 @@ Never do any of the following on the Mac Studio:
 - ❌ Assume `open <file>` works (no GUI session)
 - ❌ Start Colima, Docker, or any container runtime
 - ❌ Install Open WebUI, SearXNG, ChromaDB, or any other LLM-adjacent service
-- ❌ Delete `/opt/models/qwen3.6-27b-optiq` (it is the fallback safety net)
-- ❌ Delete `/opt/models/qwen3.6-27b-heretic2-uncensored` (uncensored rollback option)
+- ❌ Delete `/opt/models/qwen4-35b-a3b-uncensored-oq4e-mtp` (first rollback, uncensored previous primary)
+- ❌ Delete `/opt/models/qwen3.8-27b-uncensored-oq4e-fp16-mtp` or `/opt/models/qwen3.8-27b-4bit` (rollback options)
 - ❌ Run `brew upgrade omlx` without then re-allowlisting the new interpreter in the firewall (unless the Application Firewall is disabled — check `socketfilterfw --getglobalstate`)
 - ❌ Assume the admin UI is reachable at `<MAC_STUDIO_IP>:8000/admin` from the Mac Studio itself without a tunnel — use `localhost:8000/admin` over an SSH tunnel
 
@@ -126,15 +126,16 @@ Models live in `/opt/models/<name>`. oMLX auto-discovers MLX-format model subdir
 
 | Directory | Model | Role |
 |---|---|---|
-| `/opt/models/qwen4-35b-a3b-uncensored-oq4e-mtp` | `dsif2012/Qwen4-35B-A3B-Uncensored-oQ4e-mtp` | **Primary** (VLM MoE, 35B total / 3.8B active + 20.5B PLE, oQ4e 4-bit, 34.4GB on disk, uncensored, native Lightning MTP; PLE forced to SSD on 32GB) |
-| `/opt/models/qwen3.8-27b-uncensored-oq4e-fp16-mtp` | `pyros-vault/Qwen3.8-27B-Uncensored-oQ4e-fp16-mtp` | First rollback (VLM, oQ4e 4-bit + FP16 MTP head, ~17GB, uncensored; hidden from `/v1/models` 2026-12-06) |
-| `/opt/models/qwen3.8-27b-4bit` | `mlx-community/Qwen3.8-27B-4bit` | Second rollback (VLM, 4-bit, ~16.9GB, censored base; hidden) |
+| `/opt/models/qwen4-35b-a3b-uncensored-oq3.5e` | `MLXBits/Qwen4-35B-A3B-Uncensored-oQ3.5e-mlx` | **Primary** (VLM MoE, 35B total / 3.8B active + 20.5B PLE, oQ3.5e 3-bit experts + 4-bit PLE table, 31.7GB on disk, uncensored, native Lightning MTP; PLE forced to SSD, 18.5GB resident) |
+| `/opt/models/qwen4-35b-a3b-uncensored-oq4e-mtp` | `dsif2012/Qwen4-35B-A3B-Uncensored-oQ4e-mtp` | First rollback (VLM MoE, oQ4e 4-bit, 34.4GB, uncensored, MTP; hidden from `/v1/models` 2026-12-26) |
+| `/opt/models/qwen3.8-27b-uncensored-oq4e-fp16-mtp` | `pyros-vault/Qwen3.8-27B-Uncensored-oQ4e-fp16-mtp` | Second rollback (VLM, oQ4e 4-bit + FP16 MTP head, ~17GB, uncensored; hidden since 2026-12-06) |
+| `/opt/models/qwen3.8-27b-4bit` | `mlx-community/Qwen3.8-27B-4bit` | Third rollback (VLM, 4-bit, ~16.9GB, censored base; hidden since 2026-09-11) |
 | `/opt/models/bge-m3` | `BAAI/bge-m3` | Embeddings (HA / RAG) |
 | `/opt/models/qwen3-reranker` | `Qwen/Qwen3-Reranker` | Reranking |
 
-The Qwen3.6 fallbacks (`qwen3.6-27b-optiq`, `qwen3.6-27b-heretic2-uncensored`) are no longer on disk as of 2026-08-22. Rollback order on this box: unhide + pin `qwen3.8-27b-uncensored-oq4e-fp16-mtp` first; if a Hermes tool-call regression persists, fall back to the censored `qwen3.8-27b-4bit`.
+The Qwen3.6 fallbacks (`qwen3.6-27b-optiq`, `qwen3.6-27b-heretic2-uncensored`) are no longer on disk as of 2026-08-22. Rollback order on this box: unhide + pin `qwen4-35b-a3b-uncensored-oq4e-mtp` first (uncensored); if a Hermes tool-call regression persists, fall back to `qwen3.8-27b-uncensored-oq4e-fp16-mtp`, then the censored `qwen3.8-27b-4bit`.
 
-Qwen4 requires oMLX >= 0.8.5; the box runs **0.8.5** since 2026-12-06 (0.7.0 from 2026-10-09). Keep oMLX current via `scripts/update.sh --omlx` — after 0.7.0 the service needs the API key settings below before it will bind `0.0.0.0`, and after 0.8.5 the Qwen4 tokenizer needs `xgrammar` + `tiktoken` in the brew venv (the update script installs both; a bare `brew upgrade` replaces the venv and breaks Qwen4 loads).
+Qwen4 requires oMLX >= 0.8.5; the box runs **0.8.9** since 2026-12-26 (0.8.5 from 2026-12-06, 0.7.0 from 2026-10-09). Keep oMLX current via `scripts/update.sh --omlx` — after 0.7.0 the service needs the API key settings below before it will bind `0.0.0.0`, and after 0.8.5 the Qwen4 tokenizer needs `xgrammar` + `tiktoken` in the brew venv (the update script installs both; a bare upgrade replaces the venv and breaks Qwen4 loads). Name the tap formula (`jundot/omlx/omlx`): a separate `omlx` cask (the macOS app) now shares the short name. **Custom kernels are not built on this box** (only CommandLineTools, no Xcode.app; `native_kernel_status()` all unavailable), so Qwen4 runs the generic paths; building them (`brew reinstall jundot/omlx/omlx --with-custom-kernel`) needs full Xcode + the Metal toolchain, and every upgrade must re-apply the flag (`update.sh` handles this once a kernel build exists).
 
 Note: native MTP (`mtp_enabled: true`) and VLM MTP (`vlm_mtp_enabled: true`) are mutually exclusive in `model_settings.json` — oMLX rejects the settings entry if both are true. They are also exclusive with DFlash and, for `vlm_mtp_enabled`, with TurboQuant KV.
 
@@ -161,9 +162,9 @@ Headless alternative: stop the service, flip `is_pinned` in `~/.omlx/model_setti
 
 The censored rollback at `/opt/models/qwen3.8-27b-4bit` is the safety net in case the uncensored primary underperforms on Hermes tool-call loops. Keep it on disk even when not pinned.
 
-**Hidden rollbacks:** both Qwen3.8 models are `is_hidden: true` (the censored base since 2026-09-11, the uncensored Qwen3.8 since the 2026-12-06 Qwen4 switch), so they no longer appear on `/v1/models`. While the primary is pinned, any client that names a hidden model directly gets **HTTP 507** — a pinned model is never evicted to make room. Hiding removes the footgun; it does not prevent a direct request to the ID.
+**Hidden rollbacks:** all three rollbacks are `is_hidden: true` (the censored Qwen3.8 base since 2026-09-11, the uncensored Qwen3.8 since the 2026-12-06 Qwen4 switch, the Qwen4 oQ4e since the 2026-12-26 oQ3.5e switch), so they no longer appear on `/v1/models`. While the primary is pinned, any client that names a hidden model directly gets **HTTP 507** — a pinned model is never evicted to make room. Hiding removes the footgun; it does not prevent a direct request to the ID.
 
-To swap to a rollback: **unhide it first** (admin UI toggle, or `PUT /admin/api/models/<id>/settings` `{"is_hidden": false}`), then unpin the primary and pin the rollback. Re-hide it when swapping back. Remember to flip the Hermes provider/fallback IDs and the HA subentry IDs too; the model IDs are not interchangeable.
+To swap to a rollback: **unhide it first** (admin UI toggle, or `PUT /admin/api/models/<id>/settings` `{"is_hidden": false}`), then unpin the primary and pin the rollback. Re-hide it when swapping back. Remember to flip the Hermes provider/fallback IDs, the HA subentry IDs, and the Honcho `.env` (`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL` via Dockhand) too; the model IDs are not interchangeable.
 
 ---
 
@@ -184,8 +185,8 @@ Edit while the service is stopped (`brew services stop omlx`), then start. Profi
 
 | Profile name | Thinking | Sampling (defaults only) | Use case |
 |---|---|---|---|
-| `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-tool` (profile `p-qwen4u-tool-m7v9`) | OFF | temp 0.7 / top_p 0.80 / top_k 20 | Hermes Agent tool-call + HA voice (no reasoning block) |
-| `qwen4-35b-a3b-uncensored-oq4e-mtp:qwen3-8-27b-thinking` (profile `p-qwen4u-think-m7v9`) | ON, `reasoning_effort=high` | temp 1.0 / top_p 0.95 / top_k 20 | Home Assistant AI Task (richer generated data) |
+| `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool` (profile `p-qwen4u35e-tool`) | OFF | temp 0.7 / top_p 0.80 / top_k 20 | Hermes Agent tool-call + HA voice + Honcho deriver/summary (no reasoning block) |
+| `qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-thinking` (profile `p-qwen4u35e-think`) | ON, `reasoning_effort=high` | temp 1.0 / top_p 0.95 / top_k 20 | Home Assistant AI Task (richer generated data) |
 
 Samplers follow Qwen's published presets (thinking 1.0/0.95/20; non-thinking 0.7/0.80/20) as *defaults*: `force_sampling` stays false so client values win where they set them (HA sends temperature 0.6; Hermes auxiliary tasks send 0.1/0). The non-thinking `presence_penalty: 1.5` preset is deliberately omitted — Qwen warns it can degrade structured tool calls.
 
@@ -386,6 +387,72 @@ updated. The old Qwen3.8 primary is hidden from `/v1/models` but stays on disk.
 - Old model: `/opt/models/qwen3.8-27b-uncensored-oq4e-fp16-mtp` (unhide, unpin
   Qwen4, pin it, then flip Hermes/HA IDs back)
 - oMLX 0.7.0 is not retained as a wheel; downgrade through the tap if needed
+
+---
+
+## oMLX 0.8.9 + Qwen4 oQ3.5e primary (2026-12-26)
+
+`brew upgrade jundot/omlx/omlx` 0.8.5 → 0.8.9 (built from the tap source, ~7
+minutes). Use the tap formula name, not the short `omlx`: a separate `omlx`
+cask (the macOS app) now exists. Configs stayed at model_settings v3 /
+model_profiles v3; the `auth` block was untouched and the service bound
+`0.0.0.0:8000` on the first start. `xgrammar` + `tiktoken` were reinstalled
+into the new Cellar venv after the upgrade.
+
+**Custom kernels are not built on this box.** Only CommandLineTools is
+installed (no Xcode.app; `xcrun metal` missing) and `native_kernel_status()`
+reports attention/lowbit/oqh/quant_matmul/sparse_index all unavailable, so
+Qwen4 runs the generic paths. The 0.8.9 tap formula builds kernels only with
+`--with-custom-kernel` (needs full Xcode + Metal toolchain), and a plain
+upgrade drops them. To unlock the community throughput: install Xcode +
+`xcodebuild -downloadComponent MetalToolchain`, then
+`brew reinstall jundot/omlx/omlx --with-custom-kernel`. `update.sh` detects an
+existing kernel build and re-applies the flag on upgrade; otherwise warns.
+
+**Model:** `MLXBits/Qwen4-35B-A3B-Uncensored-oQ3.5e-mlx` — oQe quant of the
+OpenUncensored abliteration, Apache-2.0, VLM + MTP + vision, 7 shards,
+31.74GB. Experts at 3.8 bpw; the n-gram (PLE) table is the same 4-bit
+group-32 layout as oQ4e. `tokenizer-compat` files ship at the repo root.
+Settings: `max_context_window: 65536`, `qwen4_ple_ssd_offload: true`,
+`trust_remote_code: true`, `mtp_enabled: true`, `vlm_mtp_enabled: false`,
+`activation_fp16_enabled: true`. oMLX loads **18.5GB resident** (oQ4e was
+22.4GB) and mmaps 19.9GB of PLE from SSD (resident would be 33.3GB > 30GB
+ceiling).
+
+**Measured** (0.8.9, no custom kernels, MTP on, default KV): 6,837-token
+prompt 381.4 PP tok/s; 31,945-token 311.8 PP; 61,732-token 298.2 PP (104 s
+TTFT; soft-pressure cycles only, no evictions; swap peak ~0.9GB). Short-prompt
+decode 61.9–69.3 tok/s, MTP accept 68.7–87.6% over 900-token generations. The
+24c/32 GB community oQ3.5e rows (0.8.6rc1, kernels) reached 652–678 PP /
+80.7–81.9 TG at 8K and 611/44.5 at 64K.
+
+**Functional checks:** tool profile returns `finish_reason=tool_calls` with
+clean JSON (`{"city": "Boston"}`); reasoning off → 0 reasoning tokens, low →
+shorter traces than high/xhigh; base64 data-URI PNG → "The image contains red
+and blue."
+
+**Profiles:** `p-qwen4u35e-tool` → `:qwen3-8-27b-tool` (thinking off,
+0.7/0.80/20); `p-qwen4u35e-think` → `:qwen3-8-27b-thinking` (thinking on,
+`reasoning_effort=high`, 1.0/0.95/20); MTP on both.
+
+**Clients updated:** Hermes config (provider model, models map,
+`fallback_providers`) → new tool profile, gateway restarted; HA `local_openai`
+subentries (AI Agent/voice → tool, AI Task → thinking) + titles, core
+restarted; Honcho stack `.env` via Dockhand raw env API
+(`DERIVER_MODEL_CONFIG__MODEL`, `SUMMARY_MODEL_CONFIG__MODEL`), redeploy run
+1373 (only api + deriver recreated, API healthy). Old primary
+`qwen4-35b-a3b-uncensored-oq4e-mtp` is unpinned + hidden and stays on disk.
+
+**Rollback assets (2026-12-26):**
+
+- Configs: `~/.omlx/*.bak-omlx089-20261226-190502`
+- Hermes: `/home/hermes/.hermes/config.yaml.bak-oq35e-20261226-200238`
+- HA: `/config/.storage/core.config_entries.bak-oq35e-20261226-200254`
+- Honcho `.env` sha256 `60c286c8…` → `455bb86e…`
+- Old model: `/opt/models/qwen4-35b-a3b-uncensored-oq4e-mtp` (unhide, unpin
+  oQ3.5e, pin it, then flip Hermes/HA/Honcho IDs back; rollback order then
+  uncensored Qwen3.8, then censored `qwen3.8-27b-4bit`)
+- No oMLX wheel retained; downgrade through the tap if needed
 
 ---
 

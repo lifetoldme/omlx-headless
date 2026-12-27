@@ -28,8 +28,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 # Config
 MODEL_DIR="/opt/models"
-PRIMARY_MODEL_REPO="mlx-community/Qwen3.8-27B-4bit"
-PRIMARY_MODEL_DIR="${MODEL_DIR}/qwen3.8-27b-4bit"
+PRIMARY_MODEL_REPO="MLXBits/Qwen4-35B-A3B-Uncensored-oQ3.5e-mlx"
+PRIMARY_MODEL_DIR="${MODEL_DIR}/qwen4-35b-a3b-uncensored-oq3.5e"
 OMLX_PORT="8000"
 
 # Parse args — default to all if none provided
@@ -67,17 +67,38 @@ if [ "$UPDATE_OMLX" = true ]; then
   log_info "Updating Homebrew formulae..."
   brew update
 
-  log_info "Upgrading oMLX..."
-  if brew upgrade omlx; then
-    log_success "oMLX upgraded"
-    log_info "Installed version: $(brew info omlx | head -1)"
+  # Name the tap formula: the separate `omlx` cask (the macOS app) now shares
+  # the short name. Native custom kernels are a build option, so a plain
+  # `brew upgrade` drops them; rebuild with --with-custom-kernel when the
+  # current install has them.
+  OMLX_VENV="$(brew --prefix omlx)/libexec"
+  HAVE_KERNELS=false
+  if [ -x "$OMLX_VENV/bin/python" ]; then
+    if "$OMLX_VENV/bin/python" -c 'from omlx.custom_kernels import native_kernel_status as s; st=s(); assert st and all(r.get("available") for r in st.values())' >/dev/null 2>&1; then
+      HAVE_KERNELS=true
+    fi
+  fi
+  log_info "Upgrading oMLX (jundot/omlx/omlx)..."
+  if [ "$HAVE_KERNELS" = true ]; then
+    log_info "Custom kernels present — rebuilding with --with-custom-kernel..."
+    if brew reinstall jundot/omlx/omlx --with-custom-kernel; then
+      log_success "oMLX rebuilt with custom kernels"
+      log_info "Installed version: $(brew info jundot/omlx/omlx | head -1)"
+    else
+      log_error "brew reinstall jundot/omlx/omlx --with-custom-kernel failed — check \$(brew --prefix)/var/log/omlx.log"
+    fi
   else
-    log_error "brew upgrade omlx failed — check \$(brew --prefix)/var/log/omlx.log"
+    log_warn "Custom kernels are not built — Qwen4 runs on slow generic paths. With full Xcode + Metal toolchain: brew reinstall jundot/omlx/omlx --with-custom-kernel"
+    if brew upgrade jundot/omlx/omlx; then
+      log_success "oMLX upgraded"
+      log_info "Installed version: $(brew info jundot/omlx/omlx | head -1)"
+    else
+      log_error "brew upgrade jundot/omlx/omlx failed — check \$(brew --prefix)/var/log/omlx.log"
+    fi
   fi
 
-  # A brew upgrade replaces the Cellar venv. The Qwen4 remote tokenizer needs
-  # xgrammar + tiktoken, so reinstall them or Qwen4 fails to load.
-  OMLX_VENV="$(brew --prefix omlx)/libexec"
+  # A brew upgrade/reinstall replaces the Cellar venv. The Qwen4 tokenizer
+  # needs xgrammar + tiktoken, so reinstall them or Qwen4 fails to load.
   if [ -x "$OMLX_VENV/bin/pip" ]; then
     log_info "Installing Qwen4 tokenizer dependencies into the oMLX venv..."
     "$OMLX_VENV/bin/pip" install --no-input --quiet xgrammar tiktoken \

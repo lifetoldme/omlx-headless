@@ -27,10 +27,10 @@ log_error()   { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
 
 # Config
 MODEL_DIR="/opt/models"
-PRIMARY_MODEL_REPO="mlx-community/Qwen3.8-27B-4bit"
-PRIMARY_MODEL_DIR="${MODEL_DIR}/qwen3.8-27b-4bit"
-FALLBACK_MODEL_REPO="mlx-community/Qwen3.6-27B-OptiQ-4bit"
-FALLBACK_MODEL_DIR="${MODEL_DIR}/qwen3.6-27b-optiq"
+PRIMARY_MODEL_REPO="MLXBits/Qwen4-35B-A3B-Uncensored-oQ3.5e-mlx"
+PRIMARY_MODEL_DIR="${MODEL_DIR}/qwen4-35b-a3b-uncensored-oq3.5e"
+FALLBACK_MODEL_REPO="dsif2012/Qwen4-35B-A3B-Uncensored-oQ4e-mtp"
+FALLBACK_MODEL_DIR="${MODEL_DIR}/qwen4-35b-a3b-uncensored-oq4e-mtp"
 OMLX_PORT="8000"
 
 echo ""
@@ -62,12 +62,19 @@ if ! brew tap | grep -q "jundot/omlx"; then
   brew tap jundot/omlx https://github.com/jundot/omlx
 fi
 
-if brew list omlx &>/dev/null; then
+if brew list jundot/omlx/omlx &>/dev/null; then
   log_info "oMLX already installed, upgrading..."
-  brew upgrade omlx 2>/dev/null || log_success "oMLX already at latest version"
+  brew upgrade jundot/omlx/omlx 2>/dev/null || log_success "oMLX already at latest version"
 else
-  brew install omlx
+  brew install jundot/omlx/omlx
   log_success "oMLX installed"
+fi
+
+# Without --with-custom-kernel oMLX builds without native kernels and Qwen4
+# runs on slow generic paths. Needs full Xcode + Metal toolchain:
+#   brew reinstall jundot/omlx/omlx --with-custom-kernel
+if ! xcrun metal --version >/dev/null 2>&1; then
+  log_warn "No Metal toolchain (Xcode) found — oMLX has no custom kernels; Qwen4 will be slower"
 fi
 
 # Qwen4 tokenizer deps — the brew bottle does not ship xgrammar/tiktoken.
@@ -99,21 +106,21 @@ else
 fi
 
 # --------------------------------------------------------------
-# 4. Download primary model (Qwen3.8-27B, 4-bit VLM)
+# 4. Download primary model (Qwen4-35B-A3B oQ3.5e VLM, uncensored)
 # --------------------------------------------------------------
 log_info "Checking primary model: ${PRIMARY_MODEL_REPO}"
 
 if [ -d "$PRIMARY_MODEL_DIR" ] && [ "$(ls -A "$PRIMARY_MODEL_DIR" 2>/dev/null | head -1)" ]; then
   log_success "Primary model already present at ${PRIMARY_MODEL_DIR}"
 else
-  log_info "Downloading primary model (~16.9GB)..."
+  log_info "Downloading primary model (~31.7GB, 7 shards)..."
   log_info "  ${PRIMARY_MODEL_REPO} → ${PRIMARY_MODEL_DIR}"
   hf download "$PRIMARY_MODEL_REPO" --local-dir "$PRIMARY_MODEL_DIR"
   log_success "Primary model downloaded"
 fi
 
 # --------------------------------------------------------------
-# 5. Ensure fallback model (OptiQ 4-bit) is preserved
+# 5. Ensure fallback model (Qwen4 oQ4e, uncensored) is preserved
 # --------------------------------------------------------------
 log_info "Checking fallback model: ${FALLBACK_MODEL_REPO}"
 
@@ -121,7 +128,7 @@ if [ -d "$FALLBACK_MODEL_DIR" ] && [ "$(ls -A "$FALLBACK_MODEL_DIR" 2>/dev/null 
   log_success "Fallback model preserved at ${FALLBACK_MODEL_DIR}"
 else
   log_warn "Fallback model not found at ${FALLBACK_MODEL_DIR}"
-  log_info "  The fallback (censored OptiQ) is a safety net in case the"
+  log_info "  The fallback (previous oQ4e primary, uncensored) is a safety net in case the"
   log_info "  primary underperforms on Hermes tool-call."
   log_info "  To download it later:"
   log_info "    hf download ${FALLBACK_MODEL_REPO} --local-dir ${FALLBACK_MODEL_DIR}"
