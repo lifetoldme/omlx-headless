@@ -419,9 +419,13 @@ CommandLineTools; `brew reinstall --with-custom-kernel` cannot pass Homebrew's
 3. `native_kernel_status()` now reports attention/lowbit/oqh/quant_matmul/
    sparse_index all available; model reloaded, functional checks passed.
 
-Artifacts: `~/.omlx/kernels/omlx-0.8.9-custom-kernel-cp311-cp311-macosx_26_0_arm64.whl`
-(sha256 `6fd3dcb1…`), `~/.omlx/kernels/omlx-venv-0.8.9-nokernel-backup.tar.gz`
-(sha256 `1caf6017…`), `build.log`, `metal-toolchain.txt`, `SHA256SUMS`.
+Artifacts in `~/.omlx/kernels/`: custom-kernel wheel(s) (first build
+`omlx-0.8.9-custom-kernel-cp311-cp311-macosx_26_0_arm64.whl`, sha256
+`6fd3dcb1…`; `update.sh` rebuilds write the plain-named wheel), the pre-kernel
+venv backup `omlx-venv-0.8.9-nokernel-backup.tar.gz` (sha256 `1caf6017…`),
+`build.log`, `metal-toolchain.txt`, `SHA256SUMS` (refreshed per rebuild).
+`setup-metal-toolchain.sh` and `update.sh --omlx` were both exercised end to
+end on 12-27 (update.sh rebuilt + installed kernels and restarted cleanly).
 
 **Model:** `MLXBits/Qwen4-35B-A3B-Uncensored-oQ3.5e-mlx` — oQe quant of the
 OpenUncensored abliteration, Apache-2.0, VLM + MTP + vision, 7 shards,

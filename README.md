@@ -625,14 +625,15 @@ RECORD, so `--ignore-installed` is required). The extensions link with
 `@loader_path/../../../mlx/lib`, which resolves to the venv's mlx; no rpath
 fixup is needed. `update.sh` automates this rebuild after an upgrade.
 
-Artifacts: wheel
-`~/.omlx/kernels/omlx-0.8.9-custom-kernel-cp311-cp311-macosx_26_0_arm64.whl`
-(sha256 `6fd3dcb1…`), pre-kernel venv package backup
-`~/.omlx/kernels/omlx-venv-0.8.9-nokernel-backup.tar.gz` (sha256
-`1caf6017…`), build log + `SHA256SUMS` + `metal-toolchain.txt` beside them.
-`native_kernel_status()` reports attention / lowbit / oqh / quant_matmul /
-sparse_index all available; the model reloaded on restart and all functional
-checks passed.
+Artifacts in `~/.omlx/kernels/`: the custom-kernel wheel(s) (first build
+`omlx-0.8.9-custom-kernel-cp311-cp311-macosx_26_0_arm64.whl`, sha256
+`6fd3dcb1…`; `update.sh` rebuilds write `omlx-0.8.9-cp311-cp311-macosx_26_0_arm64.whl`),
+the pre-kernel venv package backup `omlx-venv-0.8.9-nokernel-backup.tar.gz`
+(sha256 `1caf6017…`), `build.log`, `metal-toolchain.txt`, and `SHA256SUMS`
+(refreshed after each rebuild). `native_kernel_status()` reports attention /
+lowbit / oqh / quant_matmul / sparse_index all available; the model reloaded
+on restart and all functional checks passed. `setup-metal-toolchain.sh` and
+`update.sh --omlx` were both run end to end after the docs were written.
 
 **Profiles:** `p-qwen4u35e-tool` → `:qwen3-8-27b-tool` (thinking off,
 0.7/0.80/20) and `p-qwen4u35e-think` → `:qwen3-8-27b-thinking` (thinking on,

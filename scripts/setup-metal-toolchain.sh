@@ -36,10 +36,10 @@ done
 WORK="$(mktemp -d /tmp/metal-toolchain.XXXXXX)"
 MNT="$WORK/mnt"
 cleanup() {
-  if [ -d "$MNT" ] && mount | grep -q "on $MNT "; then
-    hdiutil detach "$MNT" >/dev/null 2>&1 || true
+  if [ -d "$MNT" ]; then
+    hdiutil detach "$MNT" >/dev/null 2>&1 || hdiutil detach -force "$MNT" >/dev/null 2>&1 || true
   fi
-  rm -rf "$WORK"
+  rm -rf "$WORK" 2>/dev/null || true
 }
 trap cleanup EXIT
 
