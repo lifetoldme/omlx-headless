@@ -712,3 +712,28 @@ curl -s http://<MAC_STUDIO_IP>:8000/v1/models | python3 -m json.tool
 | oMLX cache (optional SSD) | `~/.omlx/cache/` (if `--paged-ssd-cache-dir` enabled) |
 | Repo | `~/Developer/omlx-headless/` (or wherever cloned) |
 | Scripts | `scripts/install.sh`, `scripts/uninstall.sh`, `scripts/status.sh`, `scripts/cache-report.sh`, `scripts/update.sh` |
+---
+
+## Splash external engine (2026-12-28)
+
+Primary `qwen4-35b-a3b-uncensored-oq3.5e` is served by the **Splash M1** external engine through oMLX 0.8.9, on **macOS 26.7.5 (25G450)** (Splash M1 binary needs macOS 26.4+; updated from 26.3 on 2026-12-28).
+
+| Item | Value |
+|---|---|
+| Launcher | `/opt/homebrew/bin/splash-m1` (Splash 1.9.2-m1.1, `paperniuk/splash` release 1.9.2-m1.1, checksums verified) |
+| Install dir | `~/Library/Application Support/Splash-M1/1.9.2-m1.1` (`install-m1.sh`; no GUI app) |
+| Draft | `/opt/models/qwen4-35b-a3b-dflash2` (`incoai/Qwen4-35B-A3B-DFlash2`, helper, hidden from `/v1/models`) |
+| Model setting | `external_engine: "splash"` on `qwen4-35b-a3b-uncensored-oq3.5e` (base + both profiles) |
+| Global Splash | `splash_path=/opt/homebrew/bin/splash-m1`, `splash_kv_format=int8`, `splash_activations=bf16`, `splash_ssd_cache_gb=16`, `splash_ane_prefill=true`, `splash_max_concurrent_requests=4`, `splash_strict_thinking=true`, `splash_exact_cached_states=false` |
+| Logs | `~/.omlx/logs/splash/omlx--qwen4-35b-a3b-uncensored-oq3.5e-*.log` + `~/.omlx/logs/server.log` |
+
+Notes:
+
+- Splash ignores the MLX-engine toggles while it serves this model (MTP, custom kernels, `activation_fp16_enabled`); leave them configured for rollback. DFlash2 replaces MTP.
+- PLE table 12.8 GB streams from SSD (206 MiB row cache); routed experts 14.7 GB resident. oMLX counts 23.35 GB (Splash actual 21.74 GB) at 64K under the 30 GB ceiling; bge-m3 embeddings load alongside; no pressure/evictions, swap 0.
+- Keep `int8` KV + `bf16` activations on M1 Max (`nvfp4` KV and `bf16` state regress per paperniuk #171). `splash_strict_thinking=true` avoids Qwen4 thinking-only stops (#157).
+- `qwen4-35b-a3b-dflash2` is a helper draft (`is_helper: true`, `is_hidden: true`). Do not delete it or pick it as a client model.
+- Load: 5.8 s weights + ~40 s warmup cold; ~9 s warm restart. Admin bench (2026-12-28, code_python, gen 128): 8K PP/TG 844.6/62.2; 32K 841.8/71.9; 64K 823.4/66.0 (TTFT 79.7 s). Prior MLX + custom kernels: 594.7/620.4/609.5 PP (64K TTFT 102.4 s), 72 TG.
+- Rollback: `PUT /admin/api/models/qwen4-35b-a3b-uncensored-oq3.5e/settings {"external_engine": null}` then unload/reload (MLX path untouched). Optional: `uninstall-m1.sh` and remove the draft folder.
+- macOS update note: headless `softwareupdate -i -R` needs volume-owner auth, and its restart/logout step (`SACLOStartLogoutWithOptions`) fails from an SSH session. Run inside the GUI session: `sudo launchctl asuser 501 /usr/sbin/softwareupdate -i "LABEL" -R --agree-to-license --user local-llm --stdinpass` with the password piped with NO trailing newline; it authenticates, logs out, installs and reboots.
+- Do NOT `brew upgrade omlx` casually (wipes custom kernels); 0.8.9 already serves Splash.

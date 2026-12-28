@@ -13,10 +13,11 @@ macOS (headless, SSH-only — no Docker, no Colima)
 └── oMLX (brew service, auto-restart on crash, starts at boot)
     ├── Port 8000, bound to 0.0.0.0
     ├── Model dir: /opt/models
-    ├── Primary: qwen4-35b-a3b-uncensored-oq3.5e (VLM MoE, 35B/3.8B active + 20.5B PLE, oQ3.5e, 31.7GB on disk, uncensored, Lightning MTP; PLE on SSD)
+    ├── Primary: qwen4-35b-a3b-uncensored-oq3.5e (VLM MoE, 35B/3.8B active + 20.5B PLE, oQ3.5e, 31.7GB on disk, uncensored; PLE on SSD)
+    │     └── served by Splash M1 1.9.2-m1.1 external engine + DFlash2 draft since 2026-12-28 (context 64K; MLX MTP configured for rollback)
     ├── Rollbacks (on disk, hidden, swappable): qwen4-35b-a3b-uncensored-oq4e-mtp (uncensored, previous primary), qwen3.8-27b-uncensored-oq4e-fp16-mtp (uncensored), qwen3.8-27b-4bit (censored base)
     ├── Profiles (zero extra RAM):
-    │   ├── qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool      (thinking OFF — Hermes tool-call + HA voice; 0.7/0.80/20)
+    │   ├── qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-tool      (thinking OFF — Hermes tool-call + HA voice + Honcho/Frigate; 0.7/0.80/20)
     │   └── qwen4-35b-a3b-uncensored-oq3.5e:qwen3-8-27b-thinking  (thinking ON  — HA AI Task; 1.0/0.95/20, effort=high)
     └── Admin UI: :8000/admin  (SSH-tunneled from another machine)
 
@@ -26,6 +27,12 @@ Clients (all on OTHER LAN hosts — nothing else runs on the Mac Studio):
 ```
 
 oMLX exposes an OpenAI-compatible endpoint (`/v1/chat/completions`, `/v1/models`) with continuous batching and tiered KV caching (SSD cold tier plus a paged in-memory prefix cache; the optional hot RAM tier is disabled on this 32GB box) — far better than `mlx_lm.server` for concurrent HA + Hermes load on a single endpoint.
+
+---
+
+## Splash external engine (2026-12-28)
+
+The primary Qwen4 model is served through oMLX's Splash external engine instead of the in-process MLX engine: Splash M1 1.9.2-m1.1 (community port `paperniuk/splash`, checksums verified) at `/opt/homebrew/bin/splash-m1`, DFlash2 draft `incoai/Qwen4-35B-A3B-DFlash2` at `/opt/models/qwen4-35b-a3b-dflash2`, on macOS 26.7.5 (Splash needs 26.4+). oMLX 0.8.9 sets `external_engine: splash` on the model; global Splash settings are int8 KV, bf16 activations, 16 GB Splash SSD cache, ANE prefill on, 4 concurrent, strict thinking on. Measured 2026-12-28: prefill 844.6 / 841.8 / 823.4 tok/s at 8K / 32K / 64K (64K TTFT 79.7 s), decode 62.2 / 71.9 / 66.0 tok/s; oMLX memory 23.35 GB counted (21.74 GB actual) at 64K under the 30 GB ceiling. Rollback is `external_engine: null` plus unload; the MLX engine and its custom kernels remain configured. Full ops notes: `AGENTS.md` §Splash external engine.
 
 ---
 
